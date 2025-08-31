@@ -1,0 +1,1 @@
+1. Create Image3D class (to handle 2D/3D images, e.g RGBD, Stereo, RGB, Depth)

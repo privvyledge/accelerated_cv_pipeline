@@ -1,0 +1,74 @@
+[project]
+name = "accelerated-cv-pipeline"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy==1.26.4",
+    "numba>=0.61.2",
+]
+
+# Recommended optional dependencies: OpenCV, torch, kornia
+[project.optional-dependencies]
+# opencv python is made optional to avoid overwriting Linux system-wide installation, e.g ROS
+opencv = [
+  "opencv-python>=4.5.4",
+]
+
+open3d = [
+    "open3d==0.19.0",
+]
+
+# uv pip install ".[torch_cpu]" or uv sync --extra [torch_cpu]
+torch_cpu = [
+  "torch>=2.7.1",
+  "torchvision>=0.22.1",
+]
+torch_cu126 = [
+  "torch>=2.7.1",
+  "torchvision>=0.22.1",
+]
+
+# Install with "uv sync--extra kornia" or "uv pip install ".[kornia, torch_cpu]" or "uv sync --dry-run --extra kornia --extra torch_cpu"
+kornia = [
+  "kornia>=0.8.1",
+  "kornia-rs>=0.1.9",
+  "kornia_moons>=0.2.8",
+#  "accelerated-cv-pipeline[torch_cu126]",
+]
+
+# Use the numba-cuda[cu<cuda_version>] package to install python bindings for the CUDA version you have installed.
+# This will take more space. If using the numba-cuda package with a system wide CUDA installation,
+# set the environment variable 'NUMBA_CUDA_USE_NVIDIA_BINDING' = '0' before importing numba.
+numba_cuda = [
+#    "cuda-python[all]",  # Install all CUDA drivers or just use "numba-cuda[cu12]"
+    "numba-cuda>=0.19.1",  # "numba-cuda[cu12]>=0.19.1"
+]
+
+[tool.uv]
+conflicts = [
+  [
+    { extra = "torch_cpu" },
+    { extra = "torch_cu126" },
+  ],
+]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cpu", extra = "torch_cpu", marker = "sys_platform != 'linux' or sys_platform != 'win32'" },
+  { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" , extra = "torch_cu126" },
+]
+torchvision = [
+  { index = "pytorch-cpu", extra = "torch_cpu", marker = "sys_platform != 'linux' or sys_platform != 'win32'" },
+  { index = "pytorch-cu126", marker = "sys_platform == 'linux' or sys_platform == 'win32'" , extra = "torch_cu126" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true

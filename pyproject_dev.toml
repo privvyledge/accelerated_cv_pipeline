@@ -1,0 +1,23 @@
+[project]
+name = "accelerated-cv-pipeline"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy==1.26.4",
+]
+
+[project.optional-dependencies]
+open3d = [
+    "open3d==0.19.0",
+]
+
+# install torch by running "uv pip install torch torchvision --torch-backend=auto"
+
+# Install with "uv sync--extra kornia" or "uv pip install ".[kornia, torch_cpu]" or "uv sync --dry-run --extra kornia --extra torch_cpu"
+kornia = [
+  "kornia>=0.8.1",
+  "kornia-rs>=0.1.9",
+  "kornia_moons>=0.2.8",
+#  "accelerated-cv-pipeline[torch_cu126]",
+]
