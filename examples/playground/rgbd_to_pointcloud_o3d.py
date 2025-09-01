@@ -187,16 +187,16 @@ if __name__ == '__main__':
         # pcd2 = depth_to_pointcloud(depth, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
         #                           with_normals=False, color_image=None)
 
-        try:
-            o3d.visualization.draw([pcd])
-            # Jetson build of Open3D does not have this function due to a bug
-        except AttributeError:
-            pass
-
         count += 1
 
     total_time = time.time() - main_start_time
     print(f"### Total time taken to project depth image to PointCloud: {total_time}. Average time: {avg_time / fps}. Actual FPS: {fps / total_time} \n ###")
+
+    try:
+        o3d.visualization.draw([pcd])
+        # Jetson build of Open3D does not have this function due to a bug
+    except AttributeError:
+        pass
 
     depth_tensor = convert_to_open3d_tensor(depth)
     image_height, image_width = get_image_metadata(depth_tensor)[:2]  # 640, 480

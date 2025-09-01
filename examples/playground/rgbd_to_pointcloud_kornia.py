@@ -194,8 +194,13 @@ def depth_to_pointcloud(depth_image,
     # # reshape to (B,H,W,3)
     # pointcloud = pointcloud.permute(0, 2, 3, 1).contiguous()  # (B,H,W,3)
 
-    # Method 2
-    pointcloud = kornia.geometry.depth.depth_to_3d_v2(depth_image, intrinsic_matrix.squeeze(0), normalize_points=False).squeeze(0)  # depth_image[:, :, 0], intrinsic_matrix.view(-1, 3, 3)
+    # Method 2. todo: remove try/catch and replace with version check, i.e find what version of kornia introduced the change then check that
+    try:
+        # older versions of kornia expect intrinsic_matrix to be (3,3)
+        pointcloud = kornia.geometry.depth.depth_to_3d_v2(depth_image, intrinsic_matrix.squeeze(0), normalize_points=False).squeeze(0)  # depth_image[:, :, 0], intrinsic_matrix.view(-1, 3, 3)
+    except TypeError:
+        # while newer versions of kornia expect intrinsic_matrix to be (B,3,3)
+        pointcloud = kornia.geometry.depth.depth_to_3d_v2(depth_image, intrinsic_matrix, normalize_points=False).squeeze(0)  # depth_image[:, :, 0], intrinsic_matrix.view(-1, 3, 3)
 
     # # Method 3 (todo: remove)
     # intrinsic_matrix_ = torch.eye(4, device=device).unsqueeze(0)
@@ -530,16 +535,17 @@ if __name__ == '__main__':
             o3d_pcd_from_depth.point.positions = o3c.Tensor.from_dlpack(torch.utils.dlpack.to_dlpack(pcd[0, :, :3].cpu()))
             if pcd.shape[-1] > 3:
                 o3d_pcd_from_depth.point.colors = o3c.Tensor.from_dlpack(torch.utils.dlpack.to_dlpack(pcd[0, :, 3:].cpu()))
-            try:
-                o3d.visualization.draw([o3d_pcd_from_depth])
-                # Jetson build of Open3D does not have this function due to a bug
-            except AttributeError:
-                pass
 
         count += 1
 
     total_time = time.time() - main_start_time
     print(f"### Total time taken to project depth image to PointCloud: {total_time}. Average time: {avg_time / fps}. Actual FPS: {fps / total_time} \n ###")
+
+    try:
+        o3d.visualization.draw([o3d_pcd_from_depth])
+        # Jetson build of Open3D does not have this function due to a bug
+    except AttributeError:
+        pass
 
     image_height, image_width = get_image_metadata(depth_tensor)[:2]  # 640, 480
     count = 0

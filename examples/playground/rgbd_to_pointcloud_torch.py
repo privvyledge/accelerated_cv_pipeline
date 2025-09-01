@@ -251,7 +251,7 @@ def pointcloud_to_depth_image(pointcloud, intrinsic_matrix, extrinsic_matrix=Non
         color_image = torch.zeros((image_height, image_width, 3), device=device)
         color_flat = color_image.view(-1, 3)
 
-        # Scatter reduce to assign colors for the closest depth
+        # Scatter reduce to assign colors for the closest depth. todo: check my kornia implemetation to avoid doing this twice by caching results
         min_depth_indices = torch.full_like(depth_flat, -1, dtype=torch.long)
         min_depth_indices.scatter_reduce_(0, indices, torch.arange(len(indices), device=device), reduce='amin',
                                           include_self=False)
@@ -336,16 +336,16 @@ if __name__ == '__main__':
             if pcd.shape[-1] > 3:
                 o3d_pcd_from_depth.point.colors = o3c.Tensor.from_dlpack(torch.utils.dlpack.to_dlpack(pcd[:, 3:].cpu()))
 
-            try:
-                o3d.visualization.draw([o3d_pcd_from_depth])
-                # Jetson build of Open3D does not have this function due to a bug
-            except AttributeError:
-                pass
-
         count += 1
 
     total_time = time.time() - main_start_time
     print(f"### Total time taken to project depth image to PointCloud: {total_time}. Average time: {avg_time / fps}. Actual FPS: {fps / total_time} \n ###")
+
+    try:
+        o3d.visualization.draw([o3d_pcd_from_depth])
+        # Jetson build of Open3D does not have this function due to a bug
+    except AttributeError:
+        pass
 
     image_height, image_width = get_image_metadata(depth_tensor)[:2]  # 640, 480
     count = 0
