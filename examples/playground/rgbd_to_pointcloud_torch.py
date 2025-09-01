@@ -2,7 +2,7 @@
 Todo:
     * don't apply identity transform to pointcloud as that wastes time
     * Bug: cpu version introduces artifacts
-    * Improvement: cuda version is slower than cpu version
+    * Improvement: cuda version is slower than cpu version [solved by warmstarting, i.e slower on the first run due to CUDA kernel initialization and allocation.]
 """
 import torch
 from torchvision import transforms
@@ -15,7 +15,10 @@ from utils import torch_installed, open3d_available, TORCH_AVAILABLE, OPEN3D_AVA
 
 def _validate_device_type(device=None):
     if device is None:
-        device = torch.accelerator.current_accelerator()  # torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        try:
+            device = torch.accelerator.current_accelerator()
+        except AttributeError:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     else:
         if isinstance(device, str):
             index = 0
@@ -272,7 +275,10 @@ if __name__ == '__main__':
     import numpy as np
     import matplotlib.pyplot as plt
 
-    device = torch.accelerator.current_accelerator()
+    try:
+        device = torch.accelerator.current_accelerator()
+    except AttributeError:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # we use Open3d to load the TUM dataset
     if open3d_available():
@@ -306,41 +312,69 @@ if __name__ == '__main__':
     extrinsic = torch.eye(4, device=device)
     depth_scale = 5000.0
     depth_max = 10.0
+    fps = 90
 
-    start_time = time.time()
-    pcd = depth_to_pointcloud(depth_tensor, intrinsic, extrinsic, depth_scale, depth_max, with_normals=False,
-                              color_image=color_tensor)
-    end_time = time.time()
-    print(f"Time taken to convert depth to point cloud: {end_time - start_time}")
-    pcd2 = depth_to_pointcloud(depth_tensor, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
-                              with_normals=False, color_image=None)
+    # since the GPU needs warmstarting, we run multiple times since the initial run will be slower.
+    count = 0
+    avg_time = 0
+    main_start_time = time.time()
+    while count < fps:
+        start_time = time.time()
+        pcd = depth_to_pointcloud(depth_tensor, intrinsic, extrinsic, depth_scale, depth_max, with_normals=False,
+                                  color_image=color_tensor)
+        end_time = time.time()
+        duration = end_time - start_time
+        avg_time += duration
+        print(f"Time taken to convert depth to point cloud: {duration}")
+        # pcd2 = depth_to_pointcloud(depth_tensor, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
+        #                           with_normals=False, color_image=None)
 
-    # Visualize using Open3d
-    if open3d_available():
-        o3d_pcd_from_depth = o3d.t.geometry.PointCloud(o3d_device)
-        o3d_pcd_from_depth.point.positions = o3c.Tensor.from_dlpack(torch.utils.dlpack.to_dlpack(pcd[:, :3].cpu()))
-        if pcd.shape[-1] > 3:
-            o3d_pcd_from_depth.point.colors = o3c.Tensor.from_dlpack(torch.utils.dlpack.to_dlpack(pcd[:, 3:].cpu()))
-        o3d.visualization.draw([o3d_pcd_from_depth])
+        # Visualize using Open3d
+        if open3d_available():
+            o3d_pcd_from_depth = o3d.t.geometry.PointCloud(o3d_device)
+            o3d_pcd_from_depth.point.positions = o3c.Tensor.from_dlpack(torch.utils.dlpack.to_dlpack(pcd[:, :3].cpu()))
+            if pcd.shape[-1] > 3:
+                o3d_pcd_from_depth.point.colors = o3c.Tensor.from_dlpack(torch.utils.dlpack.to_dlpack(pcd[:, 3:].cpu()))
+
+            try:
+                o3d.visualization.draw([o3d_pcd_from_depth])
+                # Jetson build of Open3D does not have this function due to a bug
+            except AttributeError:
+                pass
+
+        count += 1
+
+    total_time = time.time() - main_start_time
+    print(f"### Total time taken to project depth image to PointCloud: {total_time}. Average time: {avg_time / fps}. Actual FPS: {fps / total_time} \n ###")
 
     image_height, image_width = get_image_metadata(depth_tensor)[:2]  # 640, 480
+    count = 0
+    avg_time = 0
+    main_start_time = time.time()
+    while count < fps:
+        start_time = time.time()
+        rgbd_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
+                                                image_width=image_width, image_height=image_height, keep_color=True)
+        end_time = time.time()
+        duration = end_time - start_time
+        avg_time += duration
+        print(f"Time taken to project point cloud to depth image: {duration}")
+        # depth_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
+        #                                          image_width=image_width, image_height=image_height, keep_color=False)
+        count += 1
 
-    start_time = time.time()
-    rgbd_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
-                                            image_width=image_width, image_height=image_height, keep_color=True)
-    end_time = time.time()
-    print(f"Time taken to project point cloud to depth image: {end_time - start_time}")
-    depth_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
-                                             image_width=image_width, image_height=image_height, keep_color=False)
+    total_time = time.time() - main_start_time
+    print(f"### Total time taken: {total_time} to unproject PointCloud to depth image. Average time: {avg_time / fps}. Actual FPS: {fps / total_time} \n ###")
 
+    # Draw the Depth and Color images
     fig, axs = plt.subplots(1, 2)
     axs[0].imshow(rgbd_reproj["color"].cpu().numpy())  # rgbd_reproj.color.as_tensor().cpu().numpy()
     axs[1].imshow(rgbd_reproj["depth"].cpu().numpy())  # rgbd_reproj.depth.as_tensor().cpu().numpy()
     plt.show()
 
-    fig, axs = plt.subplots(1, 2)
-    axs[0].imshow(depth_reproj["depth"].cpu())
-    axs[1].imshow(depth_reproj["depth"].cpu())  # depth_reproj.as_tensor().cpu().numpy()
-    plt.show()
+    # fig, axs = plt.subplots(1, 2)
+    # axs[0].imshow(depth_reproj["depth"].cpu())
+    # axs[1].imshow(depth_reproj["depth"].cpu())  # depth_reproj.as_tensor().cpu().numpy()
+    # plt.show()
     print("Done")
 

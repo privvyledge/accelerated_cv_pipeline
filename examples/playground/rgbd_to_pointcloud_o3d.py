@@ -13,7 +13,7 @@ if torch_installed():
 
 def _validate_device_type(device=None):
     if device is None:
-        device = o3d.core.Device('CPU:0')
+        device = o3d.core.Device('CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0')
     else:
         if torch_installed() and isinstance(device, torch.device):
             device_type = str(device).upper()
@@ -152,7 +152,8 @@ if __name__ == '__main__':
     import numpy as np
     import matplotlib.pyplot as plt
 
-    device = o3d.core.Device('CPU:0')
+    device = o3d.core.Device('CUDA:0' if o3d.core.cuda.is_available() else 'CPU:0')
+    print(f"Device: {device}")
 
     '''
     Dataset links:
@@ -169,37 +170,65 @@ if __name__ == '__main__':
 
     depth_scale = 5000.0
     depth_max = 10.0
+    fps = 90
 
-    start_time = time.time()
-    pcd = depth_to_pointcloud(depth, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
-                              with_normals=False, color_image=color)
-    end_time = time.time()
-    print(f"Time taken to convert depth to point cloud: {end_time - start_time}")
-    pcd2 = depth_to_pointcloud(depth, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
-                              with_normals=False, color_image=None)
+    # since the GPU needs warmstarting, we run multiple times since the initial run will be slower.
+    count = 0
+    avg_time = 0
+    main_start_time = time.time()
+    while count < fps:
+        start_time = time.time()
+        pcd = depth_to_pointcloud(depth, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
+                                  with_normals=False, color_image=color)
+        end_time = time.time()
+        duration = end_time - start_time
+        avg_time += duration
+        print(f"Time taken to convert depth to point cloud: {duration}")
+        # pcd2 = depth_to_pointcloud(depth, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
+        #                           with_normals=False, color_image=None)
 
-    o3d.visualization.draw([pcd])
+        try:
+            o3d.visualization.draw([pcd])
+            # Jetson build of Open3D does not have this function due to a bug
+        except AttributeError:
+            pass
+
+        count += 1
+
+    total_time = time.time() - main_start_time
+    print(f"### Total time taken to project depth image to PointCloud: {total_time}. Average time: {avg_time / fps}. Actual FPS: {fps / total_time} \n ###")
+
     depth_tensor = convert_to_open3d_tensor(depth)
     image_height, image_width = get_image_metadata(depth_tensor)[:2]  # 640, 480
+    count = 0
+    avg_time = 0
+    main_start_time = time.time()
+    while count < fps:
+        start_time = time.time()
+        rgbd_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
+                                                image_width=image_width, image_height=image_height, keep_color=True)
 
-    start_time = time.time()
-    rgbd_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
-                                            image_width=image_width, image_height=image_height, keep_color=True)
+        end_time = time.time()
+        duration = end_time - start_time
+        avg_time += duration
+        print(f"Time taken to project point cloud to depth image: {duration}")
+        # depth_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
+        #                                          image_width=image_width, image_height=image_height, keep_color=False)
+        # pcd_from_depth = torch.utils.dlpack.from_dlpack(pcd.point.positions.to_dlpack())
+        count += 1
 
-    end_time = time.time()
-    print(f"Time taken to project point cloud to depth image: {end_time - start_time}")
-    depth_reproj = pointcloud_to_depth_image(pcd, intrinsic, extrinsic, depth_scale=depth_scale, depth_max=depth_max,
-                                            image_width=image_width, image_height=image_height, keep_color=False)
-    # pcd_from_depth = torch.utils.dlpack.from_dlpack(pcd.point.positions.to_dlpack())
+    total_time = time.time() - main_start_time
+    print(f"### Total time taken to project point cloud to depth image: {total_time}. Average time: {avg_time / fps}. Actual FPS: {fps / total_time} \n ###")
 
+    # Draw the Depth and Color images
     fig, axs = plt.subplots(1, 2)
     axs[0].imshow(rgbd_reproj.color.cpu())  # rgbd_reproj.color.as_tensor().cpu().numpy()
     axs[1].imshow(rgbd_reproj.depth.cpu())  # rgbd_reproj.depth.as_tensor().cpu().numpy()
     plt.show()
 
-    fig, axs = plt.subplots(1, 2)
-    axs[0].imshow(depth_reproj.cpu())
-    axs[1].imshow(depth_reproj.cpu())  # depth_reproj.as_tensor().cpu().numpy()
-    plt.show()
+    # fig, axs = plt.subplots(1, 2)
+    # axs[0].imshow(depth_reproj.cpu())
+    # axs[1].imshow(depth_reproj.cpu())  # depth_reproj.as_tensor().cpu().numpy()
+    # plt.show()
 
     print("Done")
